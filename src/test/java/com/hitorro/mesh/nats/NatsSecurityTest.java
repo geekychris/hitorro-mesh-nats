@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verifies the {@link NatsSecurity} config-object shape and its custom
@@ -78,5 +79,60 @@ class NatsSecurityTest {
         assertThat(sec.username()).isEqualTo("alice");
         assertThat(sec.password()).isEqualTo("s3cret");
         assertThat(sec.requiresTls()).isTrue();
+    }
+
+    @Test
+    void tokenOnly_isNotEmpty_andNeedsNoTls() {
+        NatsSecurity sec = new NatsSecurity(null, null, "t", null, false,
+                null, null, null, null, null, null);
+        assertThat(sec.isEmpty()).isFalse();
+        assertThat(sec.requiresTls()).isFalse();
+    }
+
+    @Test
+    void keystorePath_impliesTlsAndCustomMaterial() {
+        NatsSecurity sec = new NatsSecurity(null, null, null, null, false,
+                null, null, null, "/k.p12", "pw", null);
+        assertThat(sec.requiresTls()).isTrue();
+        assertThat(sec.hasCustomSslMaterial()).isTrue();
+    }
+
+    @Test
+    void none_equalsAllNullRecord() {
+        assertThat(NatsSecurity.none()).isEqualTo(new NatsSecurity(
+                null, null, null, null, false, null, null, null, null, null, null));
+    }
+
+    @Test
+    void buildSslContext_mutualTls_withEmptyStoresAndBlankType(@TempDir Path tmp) throws Exception {
+        Path ks = tmp.resolve("k.p12");
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, "pw".toCharArray());
+        try (var out = Files.newOutputStream(ks)) {
+            store.store(out, "pw".toCharArray());
+        }
+        NatsSecurity sec = new NatsSecurity(null, null, null, null, false,
+                ks.toString(), "pw", "  ", ks.toString(), "pw", "");
+        assertThat(sec.buildSslContext().getProtocol()).isEqualTo("TLSv1.2");
+    }
+
+    @Test
+    void buildSslContext_missingTrustStore_throws() {
+        NatsSecurity sec = new NatsSecurity(null, null, null, null, false,
+                "/nonexistent/ts.p12", "pw", null, null, null, null);
+        assertThatThrownBy(sec::buildSslContext).isInstanceOf(java.io.IOException.class);
+    }
+
+    @Test
+    void buildSslContext_wrongPassword_throws(@TempDir Path tmp) throws Exception {
+        Path ts = tmp.resolve("t.p12");
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, "right".toCharArray());
+        try (var out = Files.newOutputStream(ts)) {
+            store.store(out, "right".toCharArray());
+        }
+        NatsSecurity sec = new NatsSecurity(null, null, null, null, false,
+                ts.toString(), "wrong", "PKCS12", null, null, null);
+        assertThatThrownBy(sec::buildSslContext).isInstanceOf(java.io.IOException.class);
     }
 }
